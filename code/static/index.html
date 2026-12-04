@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RSI Agent</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; height: 100vh; overflow: hidden; }
+  button { cursor: pointer; border: none; background: none; font-size: 14px; }
+
+  /* 登录页 */
+  #login { height: 100vh; display: flex; align-items: center; justify-content: center; background: #f9fafb; }
+  .login-card { background: #fff; padding: 40px; border-radius: 16px; box-shadow: 0 4px 24px rgba(0,0,0,.08); width: 340px; text-align: center; }
+  .login-card h1 { font-size: 22px; margin-bottom: 8px; }
+  .login-card p { color: #6b7280; font-size: 13px; margin-bottom: 24px; }
+  .login-card input { width: 100%; padding: 12px; border: 1px solid #e5e7eb; border-radius: 10px; font-size: 15px; margin-bottom: 14px; }
+  .login-card button { width: 100%; padding: 12px; background: #4d6bfe; color: #fff; border-radius: 10px; font-size: 15px; }
+  .login-card .tip { margin-top: 16px; font-size: 12px; color: #9ca3af; }
+
+  /* 主界面 */
+  #app { display: none; height: 100vh; }
+  #sidebar { width: 260px; background: #f9fafb; border-right: 1px solid #e5e7eb; display: flex; flex-direction: column; }
+  #new-chat { margin: 14px; padding: 11px; background: #eef2ff; color: #4d6bfe; border-radius: 10px; font-weight: 600; }
+  #conv-list { flex: 1; overflow-y: auto; padding: 0 10px; }
+  .conv-item { padding: 10px 12px; border-radius: 8px; font-size: 14px; color: #374151; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; margin-bottom: 2px; }
+  .conv-item:hover { background: #f3f4f6; }
+  .conv-item.active { background: #e5e7eb; font-weight: 600; }
+  #user-bar { padding: 14px; border-top: 1px solid #e5e7eb; display: flex; align-items: center; justify-content: space-between; font-size: 14px; }
+  #logout { color: #9ca3af; font-size: 12px; }
+
+  #main { flex: 1; display: flex; flex-direction: column; background: #fff; }
+  #chat-title { padding: 14px 24px; border-bottom: 1px solid #f3f4f6; font-size: 15px; font-weight: 600; color: #111827; }
+  #messages { flex: 1; overflow-y: auto; padding: 24px; }
+  .msg { max-width: 76%; margin: 0 auto 16px; display: flex; }
+  .msg .bubble { padding: 12px 16px; border-radius: 14px; font-size: 15px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+  .msg.user { justify-content: flex-end; }
+  .msg.user .bubble { background: #4d6bfe; color: #fff; }
+  .msg.assistant .bubble { background: #f3f4fa; color: #111827; }
+  .msg.error .bubble { background: #fef2f2; color: #b91c1c; font-size: 13px; }
+  .empty-tip { text-align: center; color: #9ca3af; margin-top: 20vh; font-size: 15px; }
+
+  #input-bar { padding: 14px 24px 20px; }
+  .input-wrap { max-width: 76%; margin: 0 auto; display: flex; gap: 10px; border: 1px solid #e5e7eb; border-radius: 14px; padding: 10px 12px; align-items: flex-end; }
+  .input-wrap:focus-within { border-color: #4d6bfe; }
+  #input { flex: 1; border: none; outline: none; resize: none; font-size: 15px; font-family: inherit; max-height: 140px; line-height: 1.5; }
+  #send { background: #4d6bfe; color: #fff; border-radius: 10px; padding: 8px 18px; font-size: 14px; }
+  #send:disabled { background: #c7d2fe; cursor: not-allowed; }
+</style>
+</head>
+<body>
+
+<div id="login">
+  <div class="login-card">
+    <h1>RSI Agent</h1>
+    <p>输入用户名进入你的工作区</p>
+    <input id="username" placeholder="用户名（字母/数字/下划线/连字符）" maxlength="64">
+    <button onclick="login()">进入</button>
+    <div class="tip">演示级账号：无密码，仅用于区分用户目录和会话</div>
+  </div>
+</div>
+
+<div id="app">
+  <div id="sidebar">
+    <button id="new-chat" onclick="newConv()">＋ 新对话</button>
+    <div id="conv-list"></div>
+    <div id="user-bar"><span id="user-name"></span><button id="logout" onclick="logout()">切换账号</button></div>
+  </div>
+  <div id="main">
+    <div id="chat-title">新对话</div>
+    <div id="messages"><div class="empty-tip">开始提问吧</div></div>
+    <div id="input-bar">
+      <div class="input-wrap">
+        <textarea id="input" rows="1" placeholder="给 RSI Agent 发送消息（Enter 发送，Shift+Enter 换行）"></textarea>
+        <button id="send" onclick="send()">发送</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let username = localStorage.getItem('rsi_user') || '';
+let convId = null;
+let sending = false;
+
+const $ = id => document.getElementById(id);
+
+function login() {
+  const name = $('username').value.trim();
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) { alert('用户名只能用字母、数字、下划线、连字符'); return; }
+  username = name;
+  localStorage.setItem('rsi_user', name);
+  enterApp();
+}
+
+function logout() {
+  localStorage.removeItem('rsi_user');
+  location.reload();
+}
+
+function enterApp() {
+  $('login').style.display = 'none';
+  $('app').style.display = 'flex';
+  $('user-name').textContent = username;
+  loadConversations();
+  newConv();
+}
+
+async function loadConversations() {
+  const list = await (await fetch('/conversations?user_id=' + username)).json();
+  $('conv-list').innerHTML = '';
+  for (const c of list) {
+    const div = document.createElement('div');
+    div.className = 'conv-item' + (c.conversation_id === convId ? ' active' : '');
+    div.textContent = c.title;
+    div.onclick = () => openConv(c.conversation_id, c.title);
+    $('conv-list').appendChild(div);
+  }
+}
+
+function newConv() {
+  convId = crypto.randomUUID();  // 122 位随机，永不撞号；横杠在白名单内，服务端拼成 {user}:{conv}
+  $('chat-title').textContent = '新对话';
+  $('messages').innerHTML = '<div class="empty-tip">开始提问吧</div>';
+  document.querySelectorAll('.conv-item').forEach(el => el.classList.remove('active'));
+}
+
+async function openConv(id, title) {
+  convId = id;
+  $('chat-title').textContent = title || id;
+  const data = await (await fetch(`/history?user_id=${username}&conversation_id=${id}`)).json();
+  $('messages').innerHTML = '';
+  for (const m of data.messages) addBubble(m.role, m.text);
+  if (!data.messages.length) $('messages').innerHTML = '<div class="empty-tip">开始提问吧</div>';
+  loadConversations();
+}
+
+function addBubble(role, text) {
+  const empty = $('messages').querySelector('.empty-tip');
+  if (empty) empty.remove();
+  const div = document.createElement('div');
+  div.className = 'msg ' + role;
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble';
+  bubble.textContent = text;
+  div.appendChild(bubble);
+  $('messages').appendChild(div);
+  $('messages').scrollTop = $('messages').scrollHeight;
+  return bubble;
+}
+
+async function send() {
+  const text = $('input').value.trim();
+  if (!text || sending) return;
+  sending = true;
+  $('send').disabled = true;
+  $('input').value = '';
+  addBubble('user', text);
+  const pending = addBubble('assistant', '思考中…');
+  try {
+    const res = await fetch('/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: username, conversation_id: convId, message: text })
+    });
+    const data = await res.json();
+    if (res.ok) {
+      pending.textContent = data.reply || '（空回复）';
+    } else {
+      pending.parentElement.className = 'msg error';
+      pending.textContent = '出错了：' + (data.detail || res.status);
+    }
+  } catch (e) {
+    pending.parentElement.className = 'msg error';
+    pending.textContent = '网络错误：' + e;
+  }
+  sending = false;
+  $('send').disabled = false;
+  $('input').focus();
+  loadConversations();  // 首轮之后标题会出现在侧栏
+}
+
+$('input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
+$('username').addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
+
+if (username) enterApp();
+</script>
+</body>
+</html>
