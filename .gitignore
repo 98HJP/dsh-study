@@ -1,0 +1,6 @@
+.env
+dsh-home/
+workspaces/
+__pycache__/
+*.pyc
+.venv/
